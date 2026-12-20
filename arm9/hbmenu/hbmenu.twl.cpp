@@ -46,7 +46,7 @@ static char gameTitle[13] = {0};
 
 static ALIGN(4) u8* fileBuffer;
 
-static const int FileListSize = 13;
+static const int FileListSize = 14;
 static const u32 FileMaxSize = 0x500000;
 
 static const char* NitroSourceFileList[FileListSize] = {
@@ -62,7 +62,8 @@ static const char* NitroSourceFileList[FileListSize] = {
 	"nitro:/NTR_Launcher/R4i_SDHC_AVRJ.nds",	// 9
 	"nitro:/NTR_Launcher/R4iGold_Launcher.nds",	// 10
 	"nitro:/NTR_Launcher/R4iSDHC_Demon.nds",	// 11
-	"nitro:/NTR_Launcher/TTDS.nds"				// 12
+	"nitro:/NTR_Launcher/R4SDHC_DSTT.nds",		// 12
+	"nitro:/NTR_Launcher/TTDS.nds"				// 13
 };
 
 static const char* NitroDestFileList[FileListSize] = {
@@ -78,7 +79,8 @@ static const char* NitroDestFileList[FileListSize] = {
 	"sd:/NTR_Launcher/R4i_SDHC_AVRJ.nds",		// 9
 	"sd:/NTR_Launcher/R4iGold_Launcher.nds",	// 10
 	"sd:/NTR_Launcher/R4iSDHC_Demon.nds",		// 11
-	"sd:/NTR_Launcher/TTDS.nds"					// 12
+	"sd:/NTR_Launcher/R4SDHC_DSTT.nds",			// 12
+	"sd:/NTR_Launcher/TTDS.nds"					// 13
 };
 
 static void DoWait(int waitTime = 30) { for (int i = 0; i < waitTime; i++)swiWaitForVBlank(); };
@@ -95,8 +97,8 @@ static void DoCardInit() {
 	// CardReset(true);
 	// cardReadHeader((u8*)&ntrHeader);
 	CardReset(false);
-	tonccpy(gameTitle, ntrHeader.gameTitle, 12);
 	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
+	tonccpy(gameTitle, ntrHeader.gameTitle, 12);
 }
 
 

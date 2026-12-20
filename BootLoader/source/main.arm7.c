@@ -78,6 +78,8 @@ tTWLHeader* twlHeader;
 
 #define REG_GPIO_WIFI *(vu16*)0x4004C04
 
+extern bool __dsimode;
+
 // ALIGN(4) u32 chipID = 0;
 
 // static void memset_addrs_arm7(u32 start, u32 end) { toncset((u32*)start, 0, ((int)end - (int)start)); }
@@ -420,6 +422,14 @@ static void arm7_resetMemory (void) {
 	}
 	
 	REG_SOUNDCNT = 0;
+	REG_SNDCAP0CNT = 0;
+	REG_SNDCAP1CNT = 0;
+
+	REG_SNDCAP0DAD = 0;
+	REG_SNDCAP0LEN = 0;
+	REG_SNDCAP1DAD = 0;
+	REG_SNDCAP1LEN = 0;
+
 
 	// Clear out ARM7 DMA channels and timers
 	for (i=0; i<4; i++) {
@@ -430,60 +440,24 @@ static void arm7_resetMemory (void) {
 		TIMER_DATA(i) = 0;
 		for(reg=0; reg<0x1c; reg+=4)*((u32*)(0x04004104 + ((i*0x1c)+reg))) = 0; //Reset NDMA.
 	}
+	
+	REG_RCNT = 0;
 
 	// Clear out FIFO
 	REG_IPC_SYNC = 0;
 	REG_IPC_FIFO_CR = IPC_FIFO_ENABLE | IPC_FIFO_SEND_CLEAR;
 	REG_IPC_FIFO_CR = 0;
 
-	// clear IWRAM - 037F:8000 to 0380:FFFF, total 96KiB
-	// arm7_clearmem ((void*)0x037F8000, 96*1024);
-
-	// clear most of EXRAM - except after 0x022FD800, which has the ARM9 code
-	// Skip 0x0200000 region if fastBoot enabled. (cart header copy stored here)
-	/*if (useShortInit) {
-		arm7_clearmem ((void*)0x02000200, 0x002FD600);
-	} else {
-		arm7_clearmem ((void*)0x02000000, 0x002FD800);
-	}*/
-	
-	// arm7_clearmem ((void*)0x02000000, 0x002FD000);
-	
-	// clear last part of EXRAM, skipping the ARM9's section
-	// arm7_clearmem ((void*)0x023FF800, 0x800);
-	
-	// Clear tmp header region previously used by custom struct
-	// arm7_clearmem ((void*)TMP_HEADER, 0x160);
-	
-	/*if ((REG_SNDEXTCNT != 0) && (REG_SCFG_EXT & BIT(31)) && (REG_SCFG_ROM != 0x703)) {
-		memset_addrs_arm7(0x03000000, 0x0380FFC0);
-		memset_addrs_arm7(0x0380FFD0, 0x03800000 + 0x10000);
-	} else {
-		memset_addrs_arm7(0x03800000 - 0x8000, 0x03800000 + 0x10000);
-	}*/
-	// memset_addrs_arm7(0x03000000, 0x0380FFC0);
-	// memset_addrs_arm7(0x0380FFD0, 0x03800000 + 0x10000);
 	arm7_clearmem((void*)0x03000000, 0x80FFC0);
 	arm7_clearmem((void*)0x0380FFD0, 0x30);
 	
 	// clear most of EXRAM
 	arm7_clearmem((void*)0x02000000, 0x3FD000); // clear more of EXRAM, skipping the arm9 temp area used by bootloader
-	// memset_addrs_arm7(0x02000000, 0x023FD000); // clear more of EXRAM, skipping the arm9 temp area used by bootloader
-	// memset_addrs_arm7(0x023FD000, 0x023FD7BC); // Leave eMMC CID Mirror intact
-	// memset_addrs_arm7(0x023FD7CC, 0x02400000);
 	
-	arm7_clearmem((void*)0x023FE000, 0x2000);
+	// arm7_clearmem((void*)0x023FE000, 0x2000);
 	
-	if (twlRAM > 0) {
-		arm7_clearmem((void*)0x02FFE000, 0x2000);
-		// memset_addrs_arm7(0x02400000, 0x02800000); // Clear the rest of EXRAM
-		// clear last part of EXRAM
-		// memset_addrs_arm7(0x02800000, 0x02FFD000); // Leave arm9 temp area intact (used by bootloader)
-		// memset_addrs_arm7(0x02FFD000, 0x02FFD7BC); // Leave eMMC CID intact
-		// memset_addrs_arm7(0x02FFD7CC, 0x03000000);
-		// memset_addrs_arm7(0x02FFE000, 0x03000000);
-	}
-
+	// if (twlRAM > 0)arm7_clearmem((void*)0x02FFE000, 0x2000);
+	
 	REG_IE = 0;
 	REG_IF = ~0;
 	REG_AUXIE = 0;
@@ -525,13 +499,13 @@ static void setMemoryAddress(const tNDSHeader* ndsHeader, u32 ChipID) {
     // Set memory values expected by loaded NDS
     // from NitroHax, thanks to Chism
 	*((vu32*)0x02FFF800) = ChipID;					// CurrentCardID
-	// *((u32*)0x02FFF804) = ChipID;					// Command10CardID // This does not result in correct v
+	*((vu32*)0x02FFF804) = ChipID;					// Command10CardID // This does not result in correct v
 	*((vu16*)0x02FFF808) = ndsHeader->headerCRC16;	// Header Checksum, CRC-16 of [000h-15Dh]
 	*((vu16*)0x02FFF80A) = ndsHeader->secureCRC16;	// Secure Area Checksum, CRC-16 of [ [20h]..7FFFh]
 	*((vu16*)0x02FFF850) = 0x5835;
 	// Copies of above
 	*((vu32*)0x02FFFC00) = ChipID;					// CurrentCardID
-	// *((u32*)0x02FFFC04) = ChipID;					// Command10CardID
+	*((vu32*)0x02FFFC04) = ChipID;					// Command10CardID
 	*((vu16*)0x02FFFC08) = ndsHeader->headerCRC16;	// Header Checksum, CRC-16 of [000h-15Dh]
 	*((vu16*)0x02FFFC0A) = ndsHeader->secureCRC16;	// Secure Area Checksum, CRC-16 of [ [20h]..7FFFh]
 	*((vu16*)0x02FFFC10) = 0x5835;
@@ -569,13 +543,13 @@ static void setMemoryAddressTWL(const tNDSHeader* ndsHeader, u32 ChipID) {
     // Set memory values expected by loaded NDS
     // from NitroHax, thanks to Chism
 	*((vu32*)0x027FF800) = ChipID;					// CurrentCardID
-	// *((u32*)0x027FF804) = ChipID;					// Command10CardID
+	*((vu32*)0x027FF804) = ChipID;					// Command10CardID
 	*((vu16*)0x027FF808) = ndsHeader->headerCRC16;	// Header Checksum, CRC-16 of [000h-15Dh]
 	*((vu16*)0x027FF80A) = ndsHeader->secureCRC16;	// Secure Area Checksum, CRC-16 of [ [20h]..7FFFh]
 	*((vu16*)0x027FF850) = 0x5835;
 	// Copies of above
 	*((vu32*)0x027FFC00) = ChipID;					// CurrentCardID
-	// *((u32*)0x027FFC04) = ChipID;					// Command10CardID
+	*((vu32*)0x027FFC04) = ChipID;					// Command10CardID
 	*((vu16*)0x027FFC08) = ndsHeader->headerCRC16;	// Header Checksum, CRC-16 of [000h-15Dh]
 	*((vu16*)0x027FFC0A) = ndsHeader->secureCRC16;	// Secure Area Checksum, CRC-16 of [ [20h]..7FFFh]
 	*((vu16*)0x027FFC10) = 0x5835;
@@ -591,7 +565,7 @@ static void setMemoryAddressTWL(const tNDSHeader* ndsHeader, u32 ChipID) {
 	tonccpy((u32*)0x027FFD80, (u32*)0x02FFFD80, 0x70);
 }
 
-static void arm7_loadExtendedBinary(sNDSHeaderExt* ndsHeader) {
+static void arm7_loadExtendedBinary(/*sNDSHeaderExt* ndsHeader*/) {
 	twlHeader = (tTWLHeader*)TWL_HEADER;
 	
 	*(vu32*)REG_MBK1 = *(u32*)0x02FFE180;
@@ -608,8 +582,10 @@ static void arm7_loadExtendedBinary(sNDSHeaderExt* ndsHeader) {
 	REG_MBK7 = twlHeader->arm7MBK7;
 	REG_MBK8 = twlHeader->arm7MBK8;*/
 	
-	cardRead(ndsHeader, twlHeader->arm9iromOffset, (u32*)twlHeader->arm9idestination, twlHeader->arm9ibinarySize);
-	cardRead(ndsHeader, twlHeader->arm7iromOffset, (u32*)twlHeader->arm7idestination, twlHeader->arm7ibinarySize);
+	// cardRead(ndsHeader, twlHeader->arm9iromOffset, (u32*)twlHeader->arm9idestination, twlHeader->arm9ibinarySize);
+	// cardRead(ndsHeader, twlHeader->arm7iromOffset, (u32*)twlHeader->arm7idestination, twlHeader->arm7ibinarySize);
+	cardRead(twlHeader->arm9iromOffset, (u8*)twlHeader->arm9idestination, twlHeader->arm9ibinarySize);
+	cardRead(twlHeader->arm7iromOffset, (u8*)twlHeader->arm7idestination, twlHeader->arm7ibinarySize);
 	
 	if (twlHeader->twlHeaderSettings & BIT(1)) {
 		char modcrypt_shared_key[9] = { 'N', 'i', 'n', 't', 'e', 'n', 'd', 'o', '\0' };
@@ -668,10 +644,13 @@ static u16 arm7_loadBinary (void) {
 
 	ndsHeader = loadHeader(twlHeaderTemp); // copy twlHeaderTemp to ndsHeader location
 	
-	cardRead((sNDSHeaderExt*)twlHeaderTemp, ndsHeader->arm9romOffset, (u32*)ndsHeader->arm9destination, ndsHeader->arm9binarySize);
-	cardRead((sNDSHeaderExt*)twlHeaderTemp, ndsHeader->arm7romOffset, (u32*)ndsHeader->arm7destination, ndsHeader->arm7binarySize);
+	/*cardRead((sNDSHeaderExt*)twlHeaderTemp, ndsHeader->arm9romOffset, (u32*)ndsHeader->arm9destination, ndsHeader->arm9binarySize);
+	cardRead((sNDSHeaderExt*)twlHeaderTemp, ndsHeader->arm7romOffset, (u32*)ndsHeader->arm7destination, ndsHeader->arm7binarySize);*/
+	cardRead(ndsHeader->arm9romOffset, (u8*)ndsHeader->arm9destination, ndsHeader->arm9binarySize);
+	cardRead(ndsHeader->arm7romOffset, (u8*)ndsHeader->arm7destination, ndsHeader->arm7binarySize);
 	
-	if ((ndsHeader->unitCode & BIT(1)) && (twlMode > 0) && (twlRAM > 0))arm7_loadExtendedBinary((sNDSHeaderExt*)twlHeaderTemp);
+	// if ((ndsHeader->unitCode & BIT(1)) && (twlMode > 0) && (twlRAM > 0))arm7_loadExtendedBinary((sNDSHeaderExt*)twlHeaderTemp);
+	if ((ndsHeader->unitCode & BIT(1)) && (twlMode > 0) && (twlRAM > 0))arm7_loadExtendedBinary();
 	
 	// Fix Pokemon games needing header data.
 	copyLoop((u32*)NDS_HEADER_POKEMON, (u32*)NDS_HEADER, 0x170);
@@ -694,7 +673,8 @@ static u16 arm7_loadBinary (void) {
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // Main function
 void arm7_main (void) {
-
+	__dsimode = true;
+	
 	u16 errorCode;
 
 	// Synchronise start
@@ -718,7 +698,12 @@ void arm7_main (void) {
 	// Get ARM7 to clear RAM
 	arm7_resetMemory();
 	
-	if (twlMode == 0)REG_SCFG_ROM = 0x703;
+	if (twlMode == 0) {
+		REG_SCFG_ROM = 0x703;
+	} else {
+		if (((u16*)0x04004012)[0] > 0x1988)((u16*)0x04004012)[0] = 0x1988;
+		if (((u16*)0x04004014)[0] > 0x264C)((u16*)0x04004014)[0] = 0x264C;
+	}
 
 	errorOutput(ERR_STS_LOAD_BIN, 0);
 	
@@ -735,6 +720,7 @@ void arm7_main (void) {
 	arm7_readFirmware(ndsHeader); // Header has to be loaded first
 	
 	if (twlMode > 0) {
+		*(u32*)0x3FFFFC8 = 0x7884;	// Fix sound pitch table for DSi mode (works with SDK5 binaries)
 		REG_SCFG_CLK = 0x187;
 		// REG_SCFG_ROM = 0x501;
 		// REG_SCFG_EXT = 0x92FBFB06;
@@ -750,6 +736,7 @@ void arm7_main (void) {
 		}
 		REG_GPIO_WIFI |= BIT(8);	// Old NDS-Wifi mode
 		REG_SCFG_EXT = 0x92A40000;
+		toncset((u8*)0x0380FFC0, 0, 0x10);
 	}
 
 	// if (twlCLK > 0) { REG_SCFG_CLK = 0x187; } else { REG_SCFG_CLK = 0x107; }
@@ -758,9 +745,14 @@ void arm7_main (void) {
 	setMemoryAddress(ndsHeader, *(vu32*)InitialCartChipID);
 	
 	if ((twlRAM > 0) && ((twlMode == 0) || (isTWLSRL == 0) || ((isTWLSRL == 0) && (twlMode > 0))))setMemoryAddressTWL(ndsHeader, *(vu32*)InitialCartChipID);
-
+	
 	ipcSendState(ARM7_BOOTBIN);
-		
+	
+	REG_IE = 0;
+	REG_IF = ~0;
+	REG_AUXIE = 0;
+	REG_AUXIF = ~0;
+	
 	arm7_reset();
 }
 

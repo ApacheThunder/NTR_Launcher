@@ -13,7 +13,7 @@ export TARGET		:=	NTR_Launcher
 export TOPDIR		:=	$(CURDIR)
 
 export VERSION_MAJOR	:= 3
-export VERSION_MINOR	:= 2
+export VERSION_MINOR	:= 3
 export VERSTRING	:=	$(VERSION_MAJOR).$(VERSION_MINOR)
 
 # specify a directory which contains the nitro filesystem
@@ -27,6 +27,15 @@ NITRO_FILES := CartFiles
 #			-g KKGP 01 "NTR Launcher" -z 80040000 -u 00030004 -a 00000138 -p 0001 \
 #---------------------------------------------------------------------------------
 all: bootloader ndsbootloader $(TARGET).nds
+
+#---------------------------------------------------------------------------------
+arm9/source/version.h : Makefile
+	@echo "#ifndef VERSION_H" > $@
+	@echo "#define VERSION_H" >> $@
+	@echo >> $@
+	@echo '#define VERSION_STRING "v'$(VERSTRING)'"' >> $@
+	@echo >> $@
+	@echo "#endif // VERSION_H" >> $@
 
 dist:	all
 	@mkdir -p debug
@@ -50,7 +59,7 @@ arm7/$(TARGET).elf:
 	$(MAKE) -C arm7
 	
 #---------------------------------------------------------------------------------
-arm9/$(TARGET).elf:
+arm9/$(TARGET).elf: arm9/source/version.h
 	$(MAKE) -C arm9
 
 #---------------------------------------------------------------------------------
@@ -63,6 +72,7 @@ clean:
 	@rm -fr $(TARGET).arm9
 	@rm -fr $(TARGET).arm7.elf
 	@rm -fr $(TARGET).arm9.elf
+	@rm -fr arm9/source/version.h
 	@rm -fr 00000000.app
 	@rm -fr $(TARGET).cia
 	@$(MAKE) -C bootloader clean

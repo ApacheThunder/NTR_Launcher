@@ -579,6 +579,7 @@ int main (void) {
 		// REG_SCFG_EXT = 0x92FBFB06;
 		// REG_SCFG_EXT = 0x8307F100;
 		REG_SCFG_EXT = 0x93FFFB06;
+		*((u8*)0x3FFFFC8) |= 0x80;
 	} else { 
 		REG_SCFG_EXT = 0x92A40000;  // REG_SCFG_EXT |= BIT(18);
 		REG_SCFG_ROM = 0x703;

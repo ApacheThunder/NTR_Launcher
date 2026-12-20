@@ -37,8 +37,11 @@
 #include "launcherData.h"
 #include "read_card.h"
 #include "audio.h"
+#include "version.h"
 
 #define FILECOPYBUFFER 0x02000000
+
+const bool noSgba = (strncmp((const char*)0x04FFFA00, "no$gba", 6) == 0);
 
 ALIGN(4) struct {
 	sNDSHeader header;
@@ -50,8 +53,6 @@ static char gameTitle[13] = {0};
 static char gameCode[5] = {0};
 static bool nitroFSMounted = false;
 // static ALIGN(4) sNDSHeaderExt ntrHeader;
-
-const char* PROGVERSION = "3.1";
 
 off_t getFileSize(const char *fileName) {
     FILE* fp = fopen(fileName, "rb");
@@ -75,7 +76,9 @@ void DisplayText(const char* text, bool clear = false, bool noText = false){
 	if (clear)consoleClear();
 	printf("--------------------------------\n");
 	printf("----[NTR Launcher Debug Mode]---\n");
-	printf("----------[Version: 3.2]--------\n");
+	printf("---------[Version: ");
+	printf(VERSION_STRING);
+	printf("]--------\n");
 	printf("--------------------------------\n\n");
 	if (!noText)printf(text);
 }
@@ -172,14 +175,16 @@ bool DoSlotCheck(bool DebugMode) {
 
 int main() {
 	defaultExceptionHandler();
-	
+		
 	sysSetCardOwner(BUS_OWNER_ARM9);
 	
 	if (!isDSiMode()) {
 		InitConsole();
 		printf("--------------------------------\n");
 		printf("----------[NTR Launcher]--------\n");
-		printf("----------[Version: 3.2]--------\n");
+		printf("----------[Version: ");
+		printf(VERSION_STRING);
+		printf("]--------\n");
 		printf("--------------------------------\n\n");
 		printf("\nError has occured.!\nDSi Mode not detected.\nDS/DS Lite Unsupported!");
 		do { swiWaitForVBlank(); scanKeys(); } while (!keysDown());
@@ -253,14 +258,15 @@ int main() {
 	scanKeys();
 	swiWaitForVBlank();
 	
-	// Enable for testing in No$GBA
-	/*scfgunlock = true;
-	twlmode = true;
-	twlclk = true;
-	twlram = true;
-	twlvram = true;
-	debugmode = true;*/
-	
+	// Enable for testing in No$GBA. (SD init seems to fail there)
+	if (noSgba) {
+		scfgunlock = true;
+		twlmode = true;
+		twlclk = true;
+		twlram = true;
+		twlvram = true;
+		debugmode = true;
+	}
 	
 	if (scfgunlock)LaunchData.scfgUnlock = 0x01;
 	if (twlmode)LaunchData.twlMode = 0x01;

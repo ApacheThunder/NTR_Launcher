@@ -38,9 +38,13 @@ typedef union { char title[4]; u32 key; } GameCode;
 	REG_EXMEMSTAT = (REG_EXMEMSTAT & ~ARM7OWNSCARD) | (arm9 ? 0 : ARM7OWNSCARD);
 }*/
 
+#define TWL_BLOWFISH_TABLE_SIZE 0x3000
+#define SINGLE_ROM_REGION_SIZE 0x80000
+
 static u32 twlBlowfish = 0;
 static u32 normalChip = 0;
 static u32 portFlags = 0;
+static u32 headerData[0x1000/sizeof(u32)] = {0};
 static u32 secureAreaData[CARD_SECURE_AREA_SIZE/sizeof(u32)];
 static ALIGN(4) u32 twlSecureAreaData[CARD_SECURE_AREA_SIZE/sizeof(u32)];
 // static bool shortInit = false;
@@ -49,6 +53,23 @@ static ALIGN(4) u32 twlSecureAreaData[CARD_SECURE_AREA_SIZE/sizeof(u32)];
 // u32 cardGetId() { return iCardId; }
 
 static const u8 cardSeedBytes[] = { 0xE8, 0x4D, 0x5A, 0xB1, 0x17, 0x8F, 0x99, 0xD5 };
+
+static void wait_vblanks(int num_vblanks) {
+	for (int i = 0; i < num_vblanks; i++) { while (REG_VCOUNT!=191); while (REG_VCOUNT==191); }
+}
+
+static void ReadHeader(u8 *header) {
+	REG_ROMCTRL=0;
+	REG_AUXSPICNTH=0;
+	wait_vblanks(30);
+	REG_AUXSPICNTH=CARD_CR1_ENABLE|CARD_CR1_IRQ;
+	REG_ROMCTRL=CARD_nRESET|CARD_SEC_SEED;
+	while(REG_ROMCTRL&CARD_BUSY);
+	cardReset();
+	while(REG_ROMCTRL&CARD_BUSY);
+	cardParamCommand(CARD_CMD_HEADER_READ,0,CARD_ACTIVATE|CARD_nRESET|CARD_CLK_SLOW|CARD_BLK_SIZE(1)|CARD_DELAY1(0x1FFF)|CARD_DELAY2(0x3F),(u32*)header,512/4);
+}
+
 
 void EnableSlot1() {
 	int oldIME = enterCriticalSection();
@@ -62,8 +83,8 @@ void EnableSlot1() {
 		swiDelay(20 * BASE_DELAY);
 	}
 	
-	/*REG_ROMCTRL = 0x20000000; // wait 27ms, then set ROMCTRL=20000000h
-	while((REG_ROMCTRL & 0x8000000))swiDelay(1 * BASE_DELAY);*/
+	// REG_ROMCTRL = 0x20000000; // wait 27ms, then set ROMCTRL=20000000h
+	// while((REG_ROMCTRL & 0x8000000))swiDelay(1 * BASE_DELAY);
 	
 	leaveCriticalSection(oldIME);
 }
@@ -82,12 +103,6 @@ void DisableSlot1() {
 }
 
 
-// chosen by fair dice roll.
-// guaranteed to be random.
-// static u32 getRandomNumber(void) { return 4; }
-// static u32 getRandomNumber(void) { return rand(); } // make this actually random lol. :P
-static u32 getRandomNumber(void) { return 0xDDAC86F5; }
-
 static void decryptSecureArea (u32 gameCode, u32* secureArea, int iCardDevice) {
 	init_keycode (gameCode, 2, 8, iCardDevice);
 	crypt_64bit_down (secureArea);
@@ -96,27 +111,28 @@ static void decryptSecureArea (u32 gameCode, u32* secureArea, int iCardDevice) {
 }
 
 static struct {
-	unsigned int iii;
-	unsigned int jjj;
-	unsigned int kkkkk;
-	unsigned int llll;
-	unsigned int mmm;
-	unsigned int nnn;
+	uint iii;
+	uint jjj;
+	uint kkkkk;
+	uint llll;
+	uint mmm;
+	uint nnn;
 } key1data;
 
 
 static void initKey1Encryption (u8* cmdData, int iCardDevice) {
-	key1data.iii = getRandomNumber() & 0x00000fff;
-	key1data.jjj = getRandomNumber() & 0x00000fff;
-	key1data.kkkkk = getRandomNumber() & 0x000fffff;
-	key1data.llll = getRandomNumber() & 0x0000ffff;
-	key1data.mmm = getRandomNumber() & 0x00000fff;
-	key1data.nnn = getRandomNumber() & 0x00000fff;
+	key1data.iii = rand() & 0x00000fff;
+	key1data.jjj = rand() & 0x00000fff;
+	key1data.kkkkk = rand() & 0x000fffff;
+	key1data.llll = rand() & 0x0000ffff;
+	key1data.mmm = rand() & 0x00000fff;
+	key1data.nnn = rand() & 0x00000fff;
 
-    if (iCardDevice) //DSi
-      cmdData[7]=0x3D;	// CARD_CMD_ACTIVATE_BF2
-    else
-      cmdData[7]=CARD_CMD_ACTIVATE_BF;
+    if (iCardDevice) {	//DSi
+		cmdData[7]=0x3D;	// CARD_CMD_ACTIVATE_BF2
+    } else {
+		cmdData[7]=CARD_CMD_ACTIVATE_BF;
+	}
 
 	cmdData[6] = (u8) (key1data.iii >> 4);
 	cmdData[5] = (u8) ((key1data.iii << 4) | (key1data.jjj >> 8));
@@ -124,7 +140,7 @@ static void initKey1Encryption (u8* cmdData, int iCardDevice) {
 	cmdData[3] = (u8) (key1data.kkkkk >> 16);
 	cmdData[2] = (u8) (key1data.kkkkk >> 8);
 	cmdData[1] = (u8) key1data.kkkkk;
-	cmdData[0] = (u8) getRandomNumber();
+	cmdData[0] = (u8) rand();
 }
 
 // Note: cmdData must be aligned on a word boundary
@@ -182,16 +198,14 @@ static void switchToTwlBlowfish(sNDSHeaderExt* ndsHeader) {
 	GameCode* gameCode;
 
 	if (REG_SCFG_EXT & BIT(31)) {
-		// int oldIME = 0;
 		// Reset card slot
 		DisableSlot1();
-		// oldIME = enterCriticalSection();
-		swiDelay(40 * BASE_DELAY);
-		// leaveCriticalSection(oldIME);
+		for (int i = 0; i < 10; i++) { while (REG_VCOUNT!=191); while (REG_VCOUNT==191); }
 		EnableSlot1();
-		// oldIME = enterCriticalSection();
-		swiDelay(30 * BASE_DELAY);
-		// leaveCriticalSection(oldIME);
+		while(REG_ROMCTRL & CARD_BUSY);
+		for (int i = 0; i < 2; i++) { while (REG_VCOUNT!=191); while (REG_VCOUNT==191); }
+		REG_ROMCTRL = CARD_nRESET;
+		for (int i = 0; i < 15; i++) { while (REG_VCOUNT!=191); while (REG_VCOUNT==191); }
 	}
 
 	// Dummy command sent after card reset
@@ -278,7 +292,6 @@ static void switchToTwlBlowfish(sNDSHeaderExt* ndsHeader) {
 	twlBlowfish = 0x01;
 }
 
-
 u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	u32 portFlagsKey1, portFlagsSecRead;
 	normalChip = 0;	// As defined by GBAtek, normal chip secure area is accessed in blocks of 0x200, other chip in blocks of 0x1000
@@ -292,28 +305,30 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	// SetCardOwner(false);
 	
 	// Dummy command sent after card reset
-	cardParamCommand (CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), NULL, 0);
+	// cardParamCommand (CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), NULL, 0);
 
 	// Verify that the ndsHeader is packed correctly, now that it's no longer __packed__
 	static_assert(sizeof(tNDSHeader) == 0x160, "tNDSHeader not packed properly");
 
 	// Read the header
-	cardReadHeader((u8*)ndsHeader);
-	// cardParamCommand (CARD_CMD_HEADER_READ, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), (u32*)ndsHeader, sizeof(tNDSHeader));
-	// while (REG_ROMCTRL & CARD_BUSY);
+	// cardReadHeader((u8*)ndsHeader);
+	ReadHeader((u8*)headerData);
 	
+	tonccpy(ndsHeader, headerData, 0x200);
+		
 	// Check header CRC
 	if (ndsHeader->headerCRC16 != swiCRC16(0xFFFF, (void*)ndsHeader, 0x15E))return ERR_HEAD_CRC;
 	
-	// 1st Get ROM Chip ID
-	cardParamCommand (CARD_CMD_HEADER_CHIPID, 0, (ndsHeader->cardControl13 & (CARD_WR|CARD_nRESET|CARD_CLK_SLOW)) | CARD_ACTIVATE | CARD_BLK_SIZE(7), (u32*)chipID, sizeof(u32));
-	// iCardId = cardReadID((ndsHeader->cardControl13 & (CARD_WR|CARD_nRESET|CARD_CLK_SLOW)) | CARD_ACTIVATE | CARD_BLK_SIZE(7));
-	// iCardId = cardReadID(CARD_CLK_SLOW);
-	// *chipID = cardReadID(CARD_CLK_SLOW);
-	while (REG_ROMCTRL & CARD_BUSY);
+	if((ndsHeader->unitCode != 0) || (ndsHeader->dsi_flags != 0)) {
+		// Extended header found
+		cardParamCommand (CARD_CMD_HEADER_READ, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(4) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), (void*)headerData, 0x1000/sizeof(u32));
+		if (ndsHeader->dsi1[0]==0xFFFFFFFF && ndsHeader->dsi1[1]==0xFFFFFFFF
+		 && ndsHeader->dsi1[2]==0xFFFFFFFF && ndsHeader->dsi1[3]==0xFFFFFFFF) {
+			toncset((u8*)headerData+0x200, 0, 0xE00);	// Clear out FFs
+		}
+		tonccpy(ndsHeader, headerData, 0x1000);
+	}
 		
-	// *chipID = iCardId;
-	
 	// Initialise blowfish encryption for KEY1 commands and decrypting the secure area
 	gameCode = (GameCode*)ndsHeader->gameCode;
 	init_keycode (gameCode->key, 2, 8, 0);
@@ -323,6 +338,10 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	// Port 40001A4h setting for KEY1 commands   (usually 001808F8h)
 	portFlagsKey1 = CARD_ACTIVATE | CARD_nRESET | (ndsHeader->cardControl13 & (CARD_WR|CARD_CLK_SLOW)) | ((ndsHeader->cardControlBF & (CARD_CLK_SLOW|CARD_DELAY1(0x1FFF))) + ((ndsHeader->cardControlBF & CARD_DELAY2(0x3F)) >> 16));
 	
+	// 1st Get ROM Chip ID
+	*(u32*)chipID = cardReadID(CARD_CLK_SLOW);
+	while (REG_ROMCTRL & CARD_BUSY);
+		
 	// Adjust card transfer method depending on the most significant bit of the chip ID
 	if(((*chipID) & 0x80000000) != 0)normalChip = 0xFFFF;		// ROM chip ID MSB
 	if (normalChip == 0)portFlagsKey1 |= CARD_SEC_LARGE;
@@ -337,10 +356,8 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	if (normalChip > 0) {
 		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 		cardDelay(ndsHeader->readTimeout);
-		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
-	} else {
-		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 	}
+	cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 
 	// Set the KEY2 encryption registers
 	REG_ROMCTRL = 0;
@@ -359,10 +376,8 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	if (normalChip > 0) {
 		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 		cardDelay(ndsHeader->readTimeout);
-		cardPolledTransfer(portFlagsKey1 | CARD_BLK_SIZE(7), NULL, 0, cmdData);
-	} else {
-		cardPolledTransfer(portFlagsKey1 | CARD_BLK_SIZE(7), NULL, 0, cmdData);
 	}
+	cardPolledTransfer(portFlagsKey1 | CARD_BLK_SIZE(7), NULL, 0, cmdData);
 
 	// 2bbbbiii jjjkkkkk - Get Secure Area Block
 	secureArea = secureAreaData;
@@ -389,10 +404,8 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	if (normalChip > 0) {
 		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 		cardDelay(ndsHeader->readTimeout);
-		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
-    } else {
-		cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
-	}
+    }
+	cardPolledTransfer(portFlagsKey1, NULL, 0, cmdData);
 
 	// Now deal with secure area decryption and verification
 	decryptSecureArea (gameCode->key, secureAreaData, 0);
@@ -407,7 +420,54 @@ u16 cardInit (sNDSHeaderExt* ndsHeader, vu32* chipID) {
 	return ERR_NONE;
 }
 
-void cardRead(sNDSHeaderExt* ndsHeader, u32 src, u32* dest, size_t size) {
+
+static void cardReadBlock(u32 src, u8* dest) {
+	uint32_t tmp_dest[0x200 / sizeof(uint32_t)];
+	sNDSHeaderExt* ndsHeader = (sNDSHeaderExt*)headerData;
+
+	if (src >= ndsHeader->romSize)switchToTwlBlowfish(ndsHeader);
+
+	if (src < 0x1000) {
+		// Read header
+		tonccpy (dest, (u8*)headerData + src, 0x200);
+		return;
+	} else if (src < CARD_SECURE_AREA_OFFSET) {
+		toncset (dest, 0, 0x200);
+		return;
+	} else if (src < CARD_DATA_OFFSET) {
+		// Read data from secure area
+		tonccpy (dest, (u8*)secureAreaData + src - CARD_SECURE_AREA_OFFSET, 0x200);
+		return;
+	// } else if ((ndsHeader->unitCode != 0) && (src >= ndsHeader->arm9iromOffset) && (src < ndsHeader->arm9iromOffset+CARD_SECURE_AREA_SIZE)) {
+	} else if (ndsHeader->unitCode != 0) {
+		size_t twl_rom_region_start = 0;
+		if(ndsHeader->twl_rom_region_start != 0)twl_rom_region_start = (ndsHeader->twl_rom_region_start * SINGLE_ROM_REGION_SIZE) + TWL_BLOWFISH_TABLE_SIZE;
+		if((twl_rom_region_start != 0) && (src >= twl_rom_region_start) && (src < twl_rom_region_start + CARD_SECURE_AREA_SIZE)) {
+			// Read data from secure area
+			tonccpy (dest, (u8*)twlSecureAreaData + src - twl_rom_region_start, 0x200);
+			return;
+		}
+	}
+
+	cardParamCommand (CARD_CMD_DATA_READ, src, portFlags | CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(1), tmp_dest, 0x200 / sizeof(uint32_t));
+	tonccpy(dest, tmp_dest, 0x200);
+}
+
+void cardRead(u32 src, u8* dest, size_t size) {
+	if(size == 0)return;
+
+	// Make it sure it's properly aligned
+	cardReadBlock(src, dest);
+	size_t offset_read_size = ((src + 0x200) & (~0x1FF)) - src;
+	if(size <= offset_read_size)return;
+	size -= offset_read_size;
+	src += offset_read_size;
+	dest += offset_read_size;
+
+	for(u32 i = 0; i < ((size + 0x200 - 1) / 0x200); i++)cardReadBlock(src + (i * 0x200), dest + (i * 0x200));
+}
+
+/*void cardRead(sNDSHeaderExt* ndsHeader, u32 src, u32* dest, size_t size) {
 	size_t readSize;
 
 	if ((twlBlowfish == 0) && (ndsHeader->unitCode & BIT(1)) && (src > ndsHeader->romSize))switchToTwlBlowfish(ndsHeader);
@@ -438,7 +498,7 @@ void cardRead(sNDSHeaderExt* ndsHeader, u32 src, u32* dest, size_t size) {
 		dest += readSize/sizeof(*dest);
 		size -= readSize;
 	}
-}
+}*/
 
 
 // If booted from DSi System Menu short cart init with no card reads or pokes to rom ctrl registers can be done.

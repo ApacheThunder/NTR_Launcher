@@ -22,5 +22,6 @@ arm9/data/load.bin
 BootLoader/build
 BootLoader/load.bin
 arm9/source/version.h
+*.lnk
 desktop.ini
 data

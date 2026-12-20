@@ -22,7 +22,7 @@
 #include "read_card.h"
 
 void CardReset(bool properReset) {
-	int i;
+	// int i;
 	sysSetCardOwner (BUS_OWNER_ARM9);	// Allow arm9 to access NDS cart
 	if (isDSiMode()) { 
 		// Reset card slot
@@ -31,24 +31,22 @@ void CardReset(bool properReset) {
 		enableSlot1();
 		for (i = 0; i < 15; i++) { swiWaitForVBlank(); }*/
 		ResetSlot();
-
-		if (!properReset) {
-			// Dummy command sent after card reset
-			cardParamCommand (CARD_CMD_DUMMY, 0,
-				CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F),
-				NULL, 0);
-		}
 	}
 	if (!isDSiMode() || properReset) {
-		REG_ROMCTRL=0;
-		REG_AUXSPICNT=0;
-		for (i = 0; i < 10; i++) { swiWaitForVBlank(); }
-		REG_AUXSPICNT=CARD_CR1_ENABLE|CARD_CR1_IRQ;
-		REG_ROMCTRL=CARD_nRESET|CARD_SEC_SEED;
+		REG_ROMCTRL = 0;
+		REG_AUXSPICNT = 0;
+		swiDelay(167550);
+		// for (i = 0; i < 10; i++) { swiWaitForVBlank(); }
+		REG_AUXSPICNT = CARD_CR1_ENABLE|CARD_CR1_IRQ;
+		REG_ROMCTRL = CARD_nRESET|CARD_SEC_SEED;
 		while (REG_ROMCTRL&CARD_BUSY)swiWaitForVBlank();
 		cardReset();
 		while (REG_ROMCTRL&CARD_BUSY)swiWaitForVBlank();
 	}
+	
+	if (isDSiMode() && !properReset) {
+		// Dummy command sent after card reset
+		cardParamCommand (CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), NULL, 0);
+	}
 }
-
 

@@ -26,6 +26,17 @@
 
 static bool touchScreenCheck = false;
 
+static void ResetSlot() {
+	// Reset card slot
+	if(REG_SCFG_MC != 0x10) {
+		disableSlot1();
+		for(int i = 0; i < 30; i++)swiWaitForVBlank();
+	}
+	enableSlot1();
+	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
+	for(int i = 0; i < 30; i++)swiWaitForVBlank();
+}
+
 static void NDSTouchscreenMode() {
 	u8 volLevel = 0xA7;
 	
@@ -198,6 +209,7 @@ void VblankHandler(void) {
 		}			
 	}
 }
+
 
 int main(void) {
 	// read User Settings from firmware

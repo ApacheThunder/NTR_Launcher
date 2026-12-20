@@ -72,8 +72,6 @@ u32 cardNandRwStart = 0;
 
 static const u8 cardSeedBytes[] = { 0xE8, 0x4D, 0x5A, 0xB1, 0x17, 0x8F, 0x99, 0xD5 };
 
-static u32 getRandomNumber() { return 0xDDAC86F5; }
-
 void ResetSlot() {
 	// Reset card slot
 	if((REG_SCFG_MC != 0x11) && (REG_SCFG_MC != 0x10)) {
@@ -81,8 +79,10 @@ void ResetSlot() {
 		for(int i = 0; i < 15; i++)swiWaitForVBlank();
 	}
 	enableSlot1();
-	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
+	for(int i = 0; i < 20; i++)swiWaitForVBlank();
+	REG_ROMCTRL = CARD_nRESET;
 	for(int i = 0; i < 15; i++)swiWaitForVBlank();
+	
 }
 
 //---------------------------------------------------------------------------------
@@ -130,17 +130,18 @@ static struct {
 
 
 static void initKey1Encryption (u8* cmdData, int iCardDevice) {
-	key1data.iii = getRandomNumber() & 0x00000fff;
-	key1data.jjj = getRandomNumber() & 0x00000fff;
-	key1data.kkkkk = getRandomNumber() & 0x000fffff;
-	key1data.llll = getRandomNumber() & 0x0000ffff;
-	key1data.mmm = getRandomNumber() & 0x00000fff;
-	key1data.nnn = getRandomNumber() & 0x00000fff;
+	key1data.iii = rand() & 0x00000fff;
+	key1data.jjj = rand() & 0x00000fff;
+	key1data.kkkkk = rand() & 0x000fffff;
+	key1data.llll = rand() & 0x0000ffff;
+	key1data.mmm = rand() & 0x00000fff;
+	key1data.nnn = rand() & 0x00000fff;
 
-    if(iCardDevice) //DSi
-      cmdData[7]=0x3D;	// CARD_CMD_ACTIVATE_BF2
-    else
-      cmdData[7]=CARD_CMD_ACTIVATE_BF;
+    if(iCardDevice) {	//DSi
+		cmdData[7]=0x3D;	// CARD_CMD_ACTIVATE_BF2
+    } else {
+		cmdData[7]=CARD_CMD_ACTIVATE_BF;
+	}
 
 	cmdData[6] = (u8) (key1data.iii >> 4);
 	cmdData[5] = (u8) ((key1data.iii << 4) | (key1data.jjj >> 8));
@@ -148,7 +149,7 @@ static void initKey1Encryption (u8* cmdData, int iCardDevice) {
 	cmdData[3] = (u8) (key1data.kkkkk >> 16);
 	cmdData[2] = (u8) (key1data.kkkkk >> 8);
 	cmdData[1] = (u8) key1data.kkkkk;
-	cmdData[0] = (u8) getRandomNumber();
+	cmdData[0] = (u8) rand();
 }
 
 // Note: cmdData must be aligned on a word boundary
@@ -331,7 +332,7 @@ u32 cardInit (sNDSHeaderExt* ndsHeader) {
 		ResetSlot();
 		// Dummy command sent after card reset
 		cardParamCommand (CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), NULL, 0);
-		while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
+		// while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
 	}
 	
 	/*REG_ROMCTRL = 0;
@@ -345,7 +346,7 @@ u32 cardInit (sNDSHeaderExt* ndsHeader) {
 	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();*/
 
 	toncset(headerData, 0, 0x1000);
-
+	
 	// Read the header
 	cardReadHeader((u8*)headerData);
 	/*cardParamCommand (CARD_CMD_HEADER_READ, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW | CARD_BLK_SIZE(1) | CARD_DELAY1(0x1FFF) | CARD_DELAY2(0x3F), (void*)headerData, 0x200/sizeof(u32));
@@ -353,14 +354,7 @@ u32 cardInit (sNDSHeaderExt* ndsHeader) {
 	
 	tonccpy(ndsHeader, headerData, 0x200);
 
-	iCardId = cardReadID(CARD_CLK_SLOW);
-	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
-	*(vu32*)InitialCartChipID = iCardId;
 	
-	normalChip = (iCardId & BIT(31)) != 0; // ROM chip ID MSB
-	nandChip = (iCardId & BIT(27)) != 0; // Card has a NAND chip
-	
-
 	if ((ndsHeader->unitCode != 0) || (ndsHeader->dsi_flags != 0)) {
 		// Extended header found
 		if(normalChip) {
@@ -384,6 +378,13 @@ u32 cardInit (sNDSHeaderExt* ndsHeader) {
 
 	// Check header CRC
 	if (ndsHeader->headerCRC16 != swiCRC16(0xFFFF, (void*)ndsHeader, 0x15E))return ERR_HEAD_CRC;
+
+	iCardId = cardReadID(CARD_CLK_SLOW);
+	while(REG_ROMCTRL & CARD_BUSY)swiWaitForVBlank();
+	*(vu32*)InitialCartChipID = iCardId;
+	
+	normalChip = (iCardId & BIT(31)) != 0; // ROM chip ID MSB
+	nandChip = (iCardId & BIT(27)) != 0; // Card has a NAND chip
 
 	// Initialise blowfish encryption for KEY1 commands and decrypting the secure area
 	gameCode = (GameCode*)ndsHeader->gameCode;

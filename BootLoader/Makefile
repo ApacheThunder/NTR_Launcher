@@ -18,6 +18,7 @@ SOURCES		:=	source source/patches source/modcrypt
 INCLUDES	:=	build ../include source/modcrypt
 DATA		:=	../data
 SPECS		:=  specs
+
  
 #---------------------------------------------------------------------------------
 # options for code generation

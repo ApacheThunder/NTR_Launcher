@@ -37,10 +37,14 @@
 #include <nds/system.h>
 #include <nds/ipc.h>
 
+
 #include "common.h"
 #include "miniconsole.h"
 
 #include "../../arm9/common/launcherData.h"
+
+#define REG_ROMCTRL		(*(vu32*)0x040001A4)
+#define CARD_nRESET		(1<<29)				// value on the /reset pin (1 = high out, not a reset state, 0 = low out = in reset)
 
 volatile tLauncherSettings* launchData = (tLauncherSettings*)LAUNCH_DATA;
 
@@ -80,6 +84,7 @@ ALIGN(4) char ERRTXT_HEAD_CRC[19] = "\nERROR: HEADER CRC";
 External functions
 --------------------------------------------------------------------------*/
 extern void arm9_clearCache (void);
+extern void arm9_flush_cache(void);
 extern void arm9_reset (void);
 extern void Print(char *str);
 
@@ -148,6 +153,8 @@ Written by Darkain, modified by Chishm
 --------------------------------------------------------------------------*/
 void arm9_main (void) {
 	register int i;
+	register u32 I;
+	u16 memOffset1 = 0x4000, memOffset2 = 0x8000;
 	
 	language = 0xFFFF;
 	scfgUnlock = 0;
@@ -212,18 +219,18 @@ void arm9_main (void) {
 
 	arm9_clearCache();
 
-	for (i=0; i<16*1024; i+=4) {  //first 16KB
-		(*(vu32*)(i+0x00000000)) = 0x00000000;      //clear ITCM
-		(*(vu32*)(i+0x00800000)) = 0x00000000;      //clear DTCM
+	for (I = 0; I < memOffset1; I += 0x4) {  //first 16KB
+		(*(vu32*)(I+0x00000000)) = 0;      //clear ITCM
+		(*(vu32*)(I+0x00800000)) = 0;      //clear DTCM
 	}
 
-	for (i=16*1024; i<32*1024; i+=4) {  //second 16KB
-		(*(vu32*)(i+0x00000000)) = 0x00000000;      //clear ITCM
+	for (I = memOffset1; I < memOffset2; I += 0x4) {  //second 16KB
+		(*(vu32*)(I+0x00000000)) = 0;      //clear ITCM
 	}
 
 	(*(vu32*)0x00803FFC) = 0;   //IRQ_HANDLER ARM9 version
 	(*(vu32*)0x00803FF8) = ~0;  //VBLANK_INTR_WAIT_FLAGS ARM9 version
-
+	
 	// Clear out FIFO
 	REG_IPC_FIFO_CR = IPC_FIFO_ENABLE | IPC_FIFO_SEND_CLEAR;
 	REG_IPC_FIFO_CR = 0;
@@ -232,7 +239,7 @@ void arm9_main (void) {
 	VRAM_A_CR = 0x80;
 	VRAM_B_CR = 0x80;
 // Don't mess with the VRAM used for execution
-//	VRAM_D_CR = 0x80; 
+//	VRAM_D_CR = 0x80;
 	VRAM_E_CR = 0x80;
 	VRAM_F_CR = 0x80;
 	VRAM_G_CR = 0x80;
@@ -240,7 +247,7 @@ void arm9_main (void) {
 	VRAM_I_CR = 0x80;
 
 	// Clear out ARM9 DMA channels
-	for (i=0; i<4; i++) {
+	for (i = 0; i < 4; i++) {
 		DMA_CR(i) = 0;
 		DMA_SRC(i) = 0;
 		DMA_DEST(i) = 0;
@@ -262,13 +269,14 @@ void arm9_main (void) {
 	
 	videoSetMode(0);
 	
-	dmaFill((void*)&arm9_BLANK_RAM, VRAM_A,  256*1024);		// Banks A, B
-	dmaFill((void*)&arm9_BLANK_RAM, VRAM_E,  128*1024);		// Banks E, F, G, H, I
+	dmaFill((void*)&arm9_BLANK_RAM, VRAM_A,  0x40000);		// Banks A, B
+	dmaFill((void*)&arm9_BLANK_RAM, VRAM_E,  0x20000);		// Banks E, F, G, H, I
 	
 	// set ARM9 state to ready and wait for instructions from ARM7
 	ipcSendState(ARM9_READY);
 	while (ipcRecvState() != ARM7_BOOTBIN) {
 		if (ipcRecvState() == ARM7_ERR) {
+			arm9_flush_cache();
 			if (!consoleInit) {
 				BG_PALETTE_SUB[0] = RGB15(31,31,31);
 				BG_PALETTE_SUB[255] = RGB15(0,0,0);
@@ -290,19 +298,29 @@ void arm9_main (void) {
 			waitForVBlank();
 			arm9_errorOutput (arm9_errorCode);
 			arm9_errorCode = ERR_NONE;
+			arm9_flush_cache();
 		}
 	}
-	
+		
 	VRAM_C_CR = 0x80;
 	// BG_PALETTE_SUB[0] = 0xFFFF;
-	dmaFill((void*)&arm9_BLANK_RAM, BG_PALETTE+1, (2*1024)-2);
-	dmaFill((void*)&arm9_BLANK_RAM, OAM,     2*1024);
+	dmaFill((void*)&arm9_BLANK_RAM, BG_PALETTE+1, 2046);
+	dmaFill((void*)&arm9_BLANK_RAM, OAM,     2048);
 
 	// Clear out display registers
-	vu16 *mainregs = (vu16*)0x04000000;
+	/*vu16 *mainregs = (vu16*)0x04000000;
 	vu16 *subregs = (vu16*)0x04001000;
-	for (i=0; i<43; i++) { mainregs[i] = 0; subregs[i] = 0; }
-	REG_DISPSTAT = 0;
+	for (i = 0; i < 43; i++) { mainregs[i] = 0; subregs[i] = 0; }
+	REG_DISPSTAT = 0;*/
+	
+	for (vu16 *p = (vu16*)&REG_DISPCNT; p <= (vu16*)&REG_MASTER_BRIGHT; p++) {
+		// Skip VCOUNT. Writing to it was setting it to 0 causing a frame to be
+		// misrendered. This can also have side effects on 3DS, even though the
+		// official TWL_FIRM can recover from it.
+		if (p != (vu16*)&REG_VCOUNT)*p = 0;
+		for (vu16 *p = (vu16*)&REG_DISPCNT_SUB; p <= (vu16*)&REG_MASTER_BRIGHT_SUB; p++)*p = 0;
+	}
+		
 	VRAM_C_CR = 0;
 	videoSetModeSub(0);
 	REG_POWERCNT  = 0x820F;
@@ -316,6 +334,15 @@ void arm9_main (void) {
 	
 	if (twlCLK == 0) { REG_SCFG_CLK = 0x80; } else { REG_SCFG_CLK = 0x87; };
 	if (scfgUnlock == 0)REG_SCFG_EXT &= ~(1UL << 31);
+	
+	// Ensure the reset bit of REG_ROMCTRL is set...
+	REG_ROMCTRL |= CARD_nRESET;
+		
+	while(REG_VCOUNT!=191);
+	while(REG_VCOUNT==191);
+	
+	REG_IE = 0;
+	REG_IF = ~0;
 
 	arm9_reset();
 }
